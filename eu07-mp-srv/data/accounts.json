@@ -1,0 +1,16 @@
+[
+  {
+    "id": "40526b61-ea6e-40fd-8967-1c8449e8b068",
+    "email": "xvverr@xvverr.pl",
+    "login": "xvverr",
+    "passwordHash": "d5b79e6126ba60a7e260c6541c74918d:34b85f7a307443caff1d60be0ab7d8791a20437d9269ff63d8886074ff87b8fdcbe43135c9d531116837466fbbc7401b7e2b769884d5631c9af4747802078ffd",
+    "createdAt": "2026-12-19T12:56:08.432Z"
+  },
+  {
+    "id": "db27e152-02b0-4f26-8633-8fb94dfea838",
+    "email": "maszynista424@xvverr.pl",
+    "login": "Maszynista424",
+    "passwordHash": "44a3d22432e20f3f315d882f52ebf643:e0d66ef48b705172a3416b43bf524b5e18dfd88dad5a52e97a099bbd3d733b34bbb2a01a828f959c6f4e6767af4672580ca56fb41cceaf2db1f7535f9667a864",
+    "createdAt": "2026-12-19T12:56:26.049Z"
+  }
+]
