@@ -185,6 +185,7 @@ export function createAdminServer({ port, wsPort, accounts, admins, rooms, start
           email: body.email,
           login: body.login,
           password: body.password,
+          role: body.role,
         });
         sendJson(res, 201, { ok: true, account: created });
         return;
@@ -199,6 +200,7 @@ export function createAdminServer({ port, wsPort, accounts, admins, rooms, start
           login: body.login,
           password: body.password,
           muted: body.muted,
+          role: body.role,
         });
         if (!updated) {
           sendJson(res, 404, { ok: false, error: 'Nie znaleziono konta.' });
@@ -206,11 +208,22 @@ export function createAdminServer({ port, wsPort, accounts, admins, rooms, start
         }
         for (const s of rooms.findByAccountId(id)) {
           const muteChanged = s.muted !== updated.muted;
+          const roleChanged = s.role !== updated.role;
           s.login = updated.login;
           s.email = updated.email;
           s.muted = updated.muted;
+          s.role = updated.role;
           if (muteChanged && s.ws.readyState === 1) {
             s.ws.send(JSON.stringify({ type: 'mute_status', muted: updated.muted }));
+          }
+          if (roleChanged) {
+            if (s.ws.readyState === 1) {
+              s.ws.send(JSON.stringify({ type: 'role_status', role: updated.role }));
+            }
+            rooms.broadcast(s.sceneryKey, {
+              type: 'dispatcher_presence',
+              count: rooms.getDispatcherCount(s.sceneryKey),
+            });
           }
         }
         sendJson(res, 200, { ok: true, account: updated });
@@ -229,6 +242,43 @@ export function createAdminServer({ port, wsPort, accounts, admins, rooms, start
           rooms.kickPlayer(s.id, 'Konto zostało usunięte przez administratora.');
         }
         sendJson(res, 200, { ok: true, deleted: { id: deleted.id, login: deleted.login } });
+        return;
+      }
+
+      const stopMatch = pathname.match(/^\/api\/players\/([^/]+)\/stop$/);
+      if (req.method === 'POST' && stopMatch) {
+        const playerId = decodeURIComponent(stopMatch[1]);
+        const body = await readJsonBody(req).catch(() => ({}));
+        const active = body.active !== undefined ? Boolean(body.active) : true;
+        const session = rooms.players.get(playerId);
+        if (!session) {
+          sendJson(res, 404, { ok: false, error: 'Gracz nie jest połączony.' });
+          return;
+        }
+        session.adminStopped = active;
+        if (session.ws.readyState === 1) {
+          session.ws.send(JSON.stringify({ type: 'admin_stop', active }));
+        }
+        sendJson(res, 200, { ok: true, active });
+        return;
+      }
+
+      const mapMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/map$/);
+      if (req.method === 'GET' && mapMatch) {
+        const scenery = decodeURIComponent(mapMatch[1]);
+        const segments = rooms.getTrackMap(scenery);
+        const players = rooms.getRoomPlayers(scenery, null).map((s) => {
+          const lead = Array.isArray(s.state) && s.state.length > 0 ? s.state[0] : null;
+          return {
+            id: s.id,
+            login: s.login,
+            role: s.role,
+            speedKmh: lead ? Number((lead.vel ?? 0).toFixed(1)) : 0,
+            pos: lead ? lead.pos : null,
+            vehicles: Array.isArray(s.state) ? s.state.map((v) => v.pos).filter(Boolean) : [],
+          };
+        });
+        sendJson(res, 200, { ok: true, scenery, segments: segments ?? [], players });
         return;
       }
 

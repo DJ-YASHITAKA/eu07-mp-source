@@ -313,13 +313,17 @@ void driver_ui::render_()
 					{
 						ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.25f, 1.0f), "[%s] %s", msg.login.c_str(), msg.text.c_str());
 					}
-					else if (!msg.time.empty())
-					{
-						ImGui::TextWrapped("[%s] %s: %s", msg.time.c_str(), msg.login.c_str(), msg.text.c_str());
-					}
 					else
 					{
-						ImGui::TextWrapped("%s: %s", msg.login.c_str(), msg.text.c_str());
+						std::string const prefix = (msg.role == "dispatcher") ? "[Dyzurny] " : "";
+						if (!msg.time.empty())
+						{
+							ImGui::TextWrapped("[%s] %s%s: %s", msg.time.c_str(), prefix.c_str(), msg.login.c_str(), msg.text.c_str());
+						}
+						else
+						{
+							ImGui::TextWrapped("%s%s: %s", prefix.c_str(), msg.login.c_str(), msg.text.c_str());
+						}
 					}
 				}
 				if (mp.consume_chat_scroll() || ImGui::GetScrollY() >= ImGui::GetScrollMaxY())

@@ -6,6 +6,7 @@
 #include "vehicle/Camera.h"
 #include "simulation/simulation.h"
 #include "vehicle/Driver.h"
+#include "network/mp_client.h"
 #include "model/AnimModel.h"
 #include "application/application.h"
 
@@ -221,6 +222,32 @@ void ui::map_panel::render_labels(glm::mat4 transform, ImVec2 origin, glm::vec2 
 		ImGui::TextUnformatted(label.c_str());
 	}
 	ImGui::PopStyleColor();
+
+	auto const &mp = network::mp_client::instance();
+	if (mp.is_active())
+	{
+		ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.35f, 0.85f, 1.0f, 1.0f));
+		for (auto const &rp : mp.remote_players_summary())
+		{
+			if (!rp.has_position)
+			{
+				continue;
+			}
+			glm::vec4 ndc_pos = transform * glm::vec4(glm::vec3(rp.position), 1.0f);
+			if (glm::abs(ndc_pos.x) > 1.0f || glm::abs(ndc_pos.z) > 1.0f)
+			{
+				continue;
+			}
+			glm::vec2 gui_pos = (glm::vec2(ndc_pos.x, -ndc_pos.z) / 2.0f + 0.5f) * glm::vec2(surface_size.x, surface_size.y);
+			std::string label = rp.consist_label.empty()
+			    ? rp.login
+			    : (rp.login + " [" + rp.consist_label + "]");
+			ImVec2 textsize = ImGui::CalcTextSize(label.c_str());
+			ImGui::SetCursorPos(ImVec2(origin.x + gui_pos.x - textsize.x / 2.0f, origin.y + gui_pos.y - textsize.y / 2.0f));
+			ImGui::TextUnformatted(label.c_str());
+		}
+		ImGui::PopStyleColor();
+	}
 }
 
 void ui::map_panel::render_contents()
@@ -229,6 +256,21 @@ void ui::map_panel::render_contents()
         is_open = false;
         return;
     }
+
+	{
+		auto const &mp = network::mp_client::instance();
+		if (mp.is_active()) {
+			if (mp.has_dispatchers()) {
+				if (mp.is_dispatcher()) {
+					ImGui::TextColored(ImVec4(0.35f, 0.85f, 1.0f, 1.0f), "Tryb dyzurnego ruchu: zmiany rozjazdow i semaforow synchronizuja sie ze wszystkimi.");
+				} else {
+					ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.25f, 1.0f), "Dyzurny ruchu aktywny (%d): zmiana rozjazdow i semaforow zablokowana.", mp.dispatcher_count());
+				}
+			} else {
+				ImGui::TextDisabled("Brak dyzurnych ruchu: sterowanie rozjazdami i semaforami lokalne.");
+			}
+		}
+	}
 
 	{
 		float prev_zoom = zoom;
@@ -365,7 +407,12 @@ void ui::map_panel::render_contents()
 
 			if (ImGui::IsMouseClicked(1))
 			{
-				if (objects.size() > 1)
+				auto const &mp = network::mp_client::instance();
+				if (mp.is_active() && mp.has_dispatchers() && !mp.is_dispatcher())
+				{
+					// Switch/signal control is locked to dispatchers while any dispatcher is present
+				}
+				else if (objects.size() > 1)
 					register_popup(std::make_unique<ui::disambiguation_popup>(*this, std::move(objects)));
 				else if (objects.size() == 1)
 					handle_map_object_click(*this, objects.begin()->second);
@@ -505,6 +552,7 @@ void ui::semaphore_window::render_content()
 					level = 0.0f;
 
 				m_relay.post(user_command::setlight, (double)i, level, GLFW_PRESS, 0, glm::vec3(0.0f), &model->name());
+				network::mp_client::instance().send_dispatcher_light(model->name(), i, level);
 			}
 
 			ImGui::PopStyleColor(2);
@@ -527,6 +575,7 @@ void ui::semaphore_window::render_content()
 		if (ImGui::Button(displayname.c_str()))
 		{
 			m_relay.post(user_command::queueevent, 0.0, 0.0, GLFW_PRESS, 0, glm::vec3(0.0f), &item->name());
+			network::mp_client::instance().send_dispatcher_event(item->name());
 		}
 	}
 }
@@ -548,12 +597,14 @@ void ui::launcher_window::render_content()
 	if (ImGui::Button(open_label.c_str()))
 	{
 		m_relay.post(user_command::queueevent, 0.0, 0.0, GLFW_PRESS, 0, glm::vec3(0.0f), &m_switch->first_event->name());
+		network::mp_client::instance().send_dispatcher_event(m_switch->first_event->name());
 		ImGui::CloseCurrentPopup();
 	}
 
 	if (ImGui::Button(close_label.c_str()))
 	{
 		m_relay.post(user_command::queueevent, 0.0, 0.0, GLFW_PRESS, 0, glm::vec3(0.0f), &m_switch->second_event->name());
+		network::mp_client::instance().send_dispatcher_event(m_switch->second_event->name());
 		ImGui::CloseCurrentPopup();
 	}
 }
@@ -581,7 +632,10 @@ void ui::track_switch_window::render_content()
     for (size_t i = 0; i < 4; i++) {
         if (m_switch->action[i]) {
             if (ImGui::Button(names[i].c_str()))
+            {
                 m_relay.post(user_command::queueevent, 0.0, 0.0, GLFW_PRESS, 0, glm::vec3(0.0f), &m_switch->action[i]->name());
+                network::mp_client::instance().send_dispatcher_event(m_switch->action[i]->name());
+            }
             if (ImGui::IsItemHovered()) {
                 for (size_t j = 0; j < 4; j++) {
                     if ((names[i][0] - 'a') != j && (names[i][1] - 'a') != j)

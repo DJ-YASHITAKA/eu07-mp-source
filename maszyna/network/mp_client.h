@@ -80,6 +80,7 @@ struct remote_player_summary
 struct chat_message
 {
 	std::string login;
+	std::string role;
 	std::string text;
 	std::string time;
 	bool is_system{false};
@@ -97,9 +98,23 @@ public:
 	bool is_active() const noexcept { return m_running; }
 	bool is_authenticated() const noexcept { return m_authenticated; }
 	bool is_muted() const noexcept { return m_muted; }
+	bool is_dispatcher() const noexcept { return m_role == "dispatcher"; }
+	bool has_dispatchers() const noexcept { return m_dispatcher_count > 0; }
+	int dispatcher_count() const noexcept { return m_dispatcher_count; }
+	bool is_admin_stopped() const noexcept { return m_admin_stopped; }
+	bool is_passenger() const noexcept { return m_is_passenger; }
+	void set_passenger_mode(bool passenger, TDynamicObject *target = nullptr);
+	TDynamicObject *passenger_target() const noexcept { return m_passenger_vehicle; }
+	bool is_vehicle_driven_by_remote(TDynamicObject const *v) const;
+
 	std::string const &status_text() const noexcept { return m_status_text; }
 	std::vector<remote_player_summary> remote_players_summary() const;
 	void send_chat(std::string const &text);
+	void send_dispatcher_event(std::string const &event_name);
+	void send_dispatcher_light(std::string const &model_name, int index, float level);
+	void send_radio_call(int call_num, int channel, glm::dvec3 const &pos);
+	void send_radio_stop(int channel, glm::dvec3 const &pos);
+	void send_radio_msg(std::string const &sound_name, int channel, glm::dvec3 const &pos);
 	std::vector<chat_message> const &chat_messages() const noexcept { return m_chat_messages; }
 	bool consume_chat_scroll() noexcept;
 
@@ -114,6 +129,7 @@ private:
 	void send_local_state();
 	std::vector<TDynamicObject *> collect_local_consist() const;
 
+	void send_track_map_if_needed();
 	void spawn_remote_consist(remote_player &rp);
 	void despawn_remote_consist(remote_player &rp);
 	void update_remote_players(double dt);
@@ -124,7 +140,14 @@ private:
 	bool m_authenticated{false};
 	bool m_rejected{false};
 	bool m_muted{false};
+	bool m_admin_stopped{false};
+	bool m_is_passenger{false};
+	bool m_need_track_map{false};
+	bool m_track_map_sent{false};
 	bool m_chat_scroll{false};
+	int m_dispatcher_count{0};
+	std::string m_role{"driver"};
+	TDynamicObject *m_passenger_vehicle{nullptr};
 	double m_reconnect_timer{0.0};
 	double m_send_timer{0.0};
 	double m_ping_timer{0.0};

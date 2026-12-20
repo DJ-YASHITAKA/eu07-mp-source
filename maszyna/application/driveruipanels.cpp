@@ -210,6 +210,15 @@ drivingaid_panel::render_contents() {
     if (mp.is_active()) {
         ImGui::Separator();
         ImGui::Text("Multiplayer: %s", mp.status_text().c_str());
+        ImGui::Text("Ranga: %s | Dyzurnych w pokoju: %d",
+            mp.is_dispatcher() ? "Dyzurny ruchu" : "Maszynista",
+            mp.dispatcher_count());
+        if (mp.is_passenger()) {
+            ImGui::TextColored(ImVec4(0.4f, 0.85f, 1.0f, 1.0f), "Tryb pasazera (brak sterowania)");
+        }
+        if (mp.is_admin_stopped()) {
+            ImGui::TextColored(ImVec4(1.0f, 0.25f, 0.25f, 1.0f), "ZATRZYMANO PRZEZ ADMINISTRATORA! (Hamowanie nagle 5.0, nawrotnik N)");
+        }
         auto const players = mp.remote_players_summary();
         ImGui::Text("Gracze na scenerii (%zu):", players.size() + 1);
         ImGui::BulletText("%s (Ty)", Global.multiplayer.login.c_str());

@@ -14,6 +14,7 @@ http://mozilla.org/MPL/2.0/.
 
 #include "stdafx.h"
 #include "vehicle/Train.h"
+#include "network/mp_client.h"
 #include "vehicle/horn.h"
 #include "vehicle/linebreaker.h"
 #include "vehicle/holdcoillever.h"
@@ -2638,6 +2639,8 @@ void TTrain::OnCommand_wiperswitchdecrease(TTrain *Train, command_data const &Co
 
 void TTrain::OnCommand_reverserincrease(TTrain *Train, command_data const &Command)
 {
+	if (network::mp_client::instance().is_admin_stopped())
+		return;
 
 	if (Command.action == GLFW_PRESS)
 	{
@@ -2660,6 +2663,8 @@ void TTrain::OnCommand_reverserincrease(TTrain *Train, command_data const &Comma
 
 void TTrain::OnCommand_reverserdecrease(TTrain *Train, command_data const &Command)
 {
+	if (network::mp_client::instance().is_admin_stopped())
+		return;
 
 	if (Command.action == GLFW_PRESS)
 	{
@@ -2682,6 +2687,8 @@ void TTrain::OnCommand_reverserdecrease(TTrain *Train, command_data const &Comma
 
 void TTrain::OnCommand_reverserforwardhigh(TTrain *Train, command_data const &Command)
 {
+	if (network::mp_client::instance().is_admin_stopped())
+		return;
 
 	if (Command.action == GLFW_PRESS)
 	{
@@ -2716,6 +2723,8 @@ void TTrain::OnCommand_reverserforwardhigh(TTrain *Train, command_data const &Co
 
 void TTrain::OnCommand_reverserforward(TTrain *Train, command_data const &Command)
 {
+	if (network::mp_client::instance().is_admin_stopped())
+		return;
 
 	if (Command.action == GLFW_PRESS)
 	{
@@ -2788,6 +2797,8 @@ void TTrain::OnCommand_reverserneutral(TTrain *Train, command_data const &Comman
 
 void TTrain::OnCommand_reverserbackward(TTrain *Train, command_data const &Command)
 {
+	if (network::mp_client::instance().is_admin_stopped())
+		return;
 
 	if (Command.action == GLFW_PRESS)
 	{
@@ -8433,6 +8444,10 @@ void TTrain::OnCommand_radiostopsend(TTrain *Train, command_data const &Command)
 		if (Train->mvOccupied->RadioPowered())
 		{
 			simulation::Region->RadioStop(Train->Dynamic()->GetPosition());
+			if (Global.multiplayer.enabled && Train == simulation::Train)
+			{
+				network::mp_client::instance().send_radio_stop(Train->RadioChannel(), Train->Dynamic()->GetPosition());
+			}
 		}
 		// visual feedback
 		Train->ggRadioStop.UpdateValue(1.0);
@@ -8451,6 +8466,10 @@ void TTrain::OnCommand_radiostopenable(TTrain *Train, command_data const &Comman
 		if (Train->mvOccupied->RadioPowered())
 		{
 			simulation::Region->RadioStop(Train->Dynamic()->GetPosition());
+			if (Global.multiplayer.enabled && Train == simulation::Train)
+			{
+				network::mp_client::instance().send_radio_stop(Train->RadioChannel(), Train->Dynamic()->GetPosition());
+			}
 		}
 		// visual feedback
 		Train->ggRadioStop.UpdateValue(1.0);
@@ -8492,6 +8511,10 @@ void TTrain::OnCommand_radiocall1send(TTrain *Train, command_data const &Command
 		if (Train->RadioChannel() != 10 && Train->mvOccupied->RadioPowered())
 		{
 			simulation::Events.queue_receivers(radio_message::call1, Train->Dynamic()->GetPosition());
+			if (Global.multiplayer.enabled && Train == simulation::Train)
+			{
+				network::mp_client::instance().send_radio_call(1, Train->RadioChannel(), Train->Dynamic()->GetPosition());
+			}
 		}
 		// visual feedback
 		Train->ggRadioCall1.UpdateValue(1.0);
@@ -8511,6 +8534,10 @@ void TTrain::OnCommand_radiocall3send(TTrain *Train, command_data const &Command
 		if (Train->RadioChannel() != 10 && Train->mvOccupied->RadioPowered())
 		{
 			simulation::Events.queue_receivers(radio_message::call3, Train->Dynamic()->GetPosition());
+			if (Global.multiplayer.enabled && Train == simulation::Train)
+			{
+				network::mp_client::instance().send_radio_call(3, Train->RadioChannel(), Train->Dynamic()->GetPosition());
+			}
 		}
 		// visual feedback
 		Train->ggRadioCall3.UpdateValue(1.0);
@@ -8811,6 +8838,10 @@ bool TTrain::Update(double const Deltatime)
 	command_data commanddata;
 	while (simulation::Commands.pop(commanddata, static_cast<std::size_t>(command_target::vehicle) | id()))
 	{
+		if (this == simulation::Train && network::mp_client::instance().is_passenger())
+		{
+			continue;
+		}
 		simulation::Blackbox.command(DynamicObject, commanddata.command, commanddata.action, commanddata.param1, commanddata.param2);
 
 		auto lookup = m_commandhandlers.find(commanddata.command);

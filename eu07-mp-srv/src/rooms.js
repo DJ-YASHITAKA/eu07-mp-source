@@ -12,7 +12,9 @@ export class RoomManager {
   constructor() {
     this.rooms = new Map(); // sceneryKey -> Map<playerId, session>
     this.players = new Map(); // playerId -> session
-    this.chatLogs = new Map(); // sceneryKey -> Array<{ time, login, text }>
+    this.chatLogs = new Map(); // sceneryKey -> Array<{ time, login, role, text }>
+    this.trackMaps = new Map(); // sceneryKey -> Array<segment>
+    this.dispatcherState = new Map(); // sceneryKey -> { events: Array<string>, lights: Object }
   }
 
   join(session) {
@@ -25,6 +27,7 @@ export class RoomManager {
     if (!this.rooms.has(sceneryKey)) {
       this.rooms.set(sceneryKey, new Map());
       this.chatLogs.set(sceneryKey, []);
+      this.dispatcherState.set(sceneryKey, { events: [], lights: {} });
     }
     const room = this.rooms.get(sceneryKey);
     room.set(session.id, session);
@@ -43,9 +46,53 @@ export class RoomManager {
       if (room.size === 0) {
         this.rooms.delete(session.sceneryKey);
         this.chatLogs.delete(session.sceneryKey);
+        this.trackMaps.delete(session.sceneryKey);
+        this.dispatcherState.delete(session.sceneryKey);
       }
     }
     return session;
+  }
+
+  getDispatcherCount(sceneryKey) {
+    const room = this.rooms.get(sceneryKey);
+    if (!room) return 0;
+    let count = 0;
+    for (const s of room.values()) {
+      if (s.role === 'dispatcher') count++;
+    }
+    return count;
+  }
+
+  recordDispatcherEvent(sceneryKey, eventName) {
+    const st = this.dispatcherState.get(sceneryKey);
+    if (!st || !eventName) return;
+    st.events.push(eventName);
+    if (st.events.length > 500) st.events.shift();
+  }
+
+  recordDispatcherLight(sceneryKey, modelName, lightIdx, level) {
+    const st = this.dispatcherState.get(sceneryKey);
+    if (!st || !modelName) return;
+    if (!st.lights[modelName]) st.lights[modelName] = {};
+    st.lights[modelName][String(lightIdx)] = Number(level);
+  }
+
+  getDispatcherState(sceneryKey) {
+    return this.dispatcherState.get(sceneryKey) ?? { events: [], lights: {} };
+  }
+
+  hasTrackMap(sceneryKey) {
+    return this.trackMaps.has(sceneryKey);
+  }
+
+  setTrackMap(sceneryKey, segments) {
+    if (!this.rooms.has(sceneryKey) || this.trackMaps.has(sceneryKey)) return;
+    if (!Array.isArray(segments)) return;
+    this.trackMaps.set(sceneryKey, segments.slice(0, 50000));
+  }
+
+  getTrackMap(sceneryKey) {
+    return this.trackMaps.get(sceneryKey) ?? null;
   }
 
   appendChat(sceneryKey, entry) {
@@ -143,6 +190,8 @@ export class RoomManager {
           id: session.id,
           login: session.login,
           email: session.email,
+          role: session.role === 'dispatcher' ? 'dispatcher' : 'driver',
+          adminStopped: Boolean(session.adminStopped),
           ip: session.ip,
           scenery: session.sceneryKey,
           connectedAt: session.connectedAt,
@@ -156,6 +205,8 @@ export class RoomManager {
       rooms.push({
         scenery,
         playerCount: players.length,
+        dispatcherCount: this.getDispatcherCount(scenery),
+        hasTrackMap: this.hasTrackMap(scenery),
         players,
         chatLog: this.chatLogs.get(scenery) ?? [],
       });

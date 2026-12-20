@@ -29,6 +29,7 @@ export class AccountStore {
             this.accounts.set(acc.id, {
               ...acc,
               muted: Boolean(acc.muted),
+              role: acc.role === 'dispatcher' ? 'dispatcher' : 'driver',
             });
           }
         }
@@ -54,6 +55,7 @@ export class AccountStore {
       email: acc.email,
       login: acc.login,
       muted: Boolean(acc.muted),
+      role: acc.role === 'dispatcher' ? 'dispatcher' : 'driver',
       createdAt: acc.createdAt,
     }));
   }
@@ -72,10 +74,11 @@ export class AccountStore {
     return null;
   }
 
-  create({ email, login, password }) {
+  create({ email, login, password, role }) {
     const cleanEmail = String(email ?? '').trim().toLowerCase();
     const cleanLogin = String(login ?? '').trim();
     const rawPassword = String(password ?? '');
+    const cleanRole = role === 'dispatcher' ? 'dispatcher' : 'driver';
 
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       throw new Error('Nieprawidłowy adres e-mail.');
@@ -102,6 +105,7 @@ export class AccountStore {
       login: cleanLogin,
       passwordHash: hashPassword(rawPassword),
       muted: false,
+      role: cleanRole,
       createdAt: new Date().toISOString(),
     };
     this.accounts.set(account.id, account);
@@ -111,11 +115,12 @@ export class AccountStore {
       email: account.email,
       login: account.login,
       muted: account.muted,
+      role: account.role,
       createdAt: account.createdAt,
     };
   }
 
-  update(id, { email, login, password, muted }) {
+  update(id, { email, login, password, muted, role }) {
     const acc = this.accounts.get(id);
     if (!acc) return null;
 
@@ -157,12 +162,17 @@ export class AccountStore {
       acc.muted = Boolean(muted);
     }
 
+    if (role !== undefined) {
+      acc.role = role === 'dispatcher' ? 'dispatcher' : 'driver';
+    }
+
     this.save();
     return {
       id: acc.id,
       email: acc.email,
       login: acc.login,
       muted: Boolean(acc.muted),
+      role: acc.role === 'dispatcher' ? 'dispatcher' : 'driver',
       createdAt: acc.createdAt,
     };
   }
@@ -186,6 +196,7 @@ export class AccountStore {
       email: acc.email,
       login: acc.login,
       muted: Boolean(acc.muted),
+      role: acc.role === 'dispatcher' ? 'dispatcher' : 'driver',
     };
   }
 }

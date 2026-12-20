@@ -112,7 +112,7 @@
       color: var(--muted);
       margin-bottom: 4px;
     }
-    input {
+    input, select {
       width: 100%;
       padding: 9px 12px;
       border-radius: 6px;
@@ -122,7 +122,7 @@
       margin-bottom: 12px;
       font-size: 0.92rem;
     }
-    input:focus {
+    input:focus, select:focus {
       outline: none;
       border-color: var(--accent);
     }
@@ -202,6 +202,27 @@
     }
     .chat-line { margin-bottom: 4px; }
     .chat-time { color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.76rem; margin-right: 6px; }
+    .badge-disp {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      background: rgba(56, 189, 248, 0.15);
+      color: #7dd3fc;
+      border: 1px solid rgba(56, 189, 248, 0.4);
+    }
+    .map-canvas {
+      width: 100%;
+      height: 360px;
+      background: #050a14;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      cursor: grab;
+      display: block;
+      margin-top: 10px;
+    }
+    .map-canvas:active { cursor: grabbing; }
     .modal-backdrop {
       position: fixed;
       inset: 0;
@@ -357,6 +378,12 @@
             <label for="password">Hasło</label>
             <input id="password" type="password" required minlength="4" placeholder="••••••••" />
 
+            <label for="role">Ranga</label>
+            <select id="role">
+              <option value="driver">Maszynista</option>
+              <option value="dispatcher">Dyżurny ruchu</option>
+            </select>
+
             <button type="submit" class="btn-primary">Utwórz konto</button>
           </form>
         </div>
@@ -405,6 +432,12 @@
         <label for="editPassword">Nowe hasło (zostaw puste, aby nie zmieniać)</label>
         <input id="editPassword" type="password" minlength="4" placeholder="Bez zmian" />
 
+        <label for="editRole">Ranga</label>
+        <select id="editRole">
+          <option value="driver">Maszynista</option>
+          <option value="dispatcher">Dyżurny ruchu</option>
+        </select>
+
         <div class="checkbox-row">
           <input id="editMuted" type="checkbox" />
           <label for="editMuted" style="margin:0;color:var(--text);">Wyciszony na czacie (Mute)</label>
@@ -422,6 +455,8 @@
     let currentAdmin = null;
     let pollTimer = null;
     let cachedAccounts = [];
+    const roomMaps = {}; // scenery -> { segments, players, camX, camZ, zoom, dragging, lastX, lastY }
+    let activeMapScenery = null;
 
     function fmtUptime(sec) {
       const h = Math.floor(sec / 3600);
@@ -507,43 +542,57 @@
         container.innerHTML = data.rooms.map(room => `
           <div class="room-box">
             <div class="room-header">
-              <span class="room-title">${esc(room.scenery)}</span>
-              <span class="muted">Graczy: <strong>${room.playerCount}</strong></span>
+              <div>
+                <span class="room-title">${esc(room.scenery)}</span>
+                <span class="muted" style="margin-left:10px;">Dyżurnych: <strong>${room.dispatcherCount || 0}</strong></span>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;">
+                <span class="muted">Graczy: <strong>${room.playerCount}</strong></span>
+                <button class="btn-secondary" onclick="toggleRoomMap('${esc(room.scenery)}')">${activeMapScenery === room.scenery ? 'Ukryj mapę' : 'Mapa torów'}</button>
+              </div>
             </div>
             <table>
               <thead>
                 <tr>
                   <th>Login</th>
-                  <th>E-mail</th>
+                  <th>Ranga</th>
                   <th>Skład</th>
                   <th>Prędkość</th>
                   <th>Pozycja</th>
                   <th>IP</th>
-                  <th>Akcja</th>
+                  <th>Akcje</th>
                 </tr>
               </thead>
               <tbody>
                 ${room.players.map(p => `
                   <tr>
-                    <td><strong>${esc(p.login)}</strong></td>
-                    <td class="muted">${esc(p.email)}</td>
+                    <td><strong>${esc(p.login)}</strong>${p.adminStopped ? ' <span class="badge-muted">STOP</span>' : ''}</td>
+                    <td>${p.role === 'dispatcher' ? '<span class="badge-disp">Dyżurny</span>' : '<span class="muted">Maszynista</span>'}</td>
                     <td class="mono">${esc(p.consist || '-')}</td>
                     <td>${p.speedKmh} km/h</td>
                     <td class="mono">${p.pos ? p.pos.map(n => Number(n).toFixed(1)).join(', ') : '-'}</td>
                     <td class="mono">${esc(p.ip)}</td>
-                    <td><button class="btn-danger" onclick="kickPlayer('${esc(p.id)}', '${esc(p.login)}')">Wyrzuć</button></td>
+                    <td style="display:flex;gap:6px;flex-wrap:wrap;">
+                      <button class="btn-warn" onclick="toggleStopPlayer('${esc(p.id)}', ${!p.adminStopped})">${p.adminStopped ? 'Zwolnij' : 'Zatrzymaj'}</button>
+                      <button class="btn-danger" onclick="kickPlayer('${esc(p.id)}', '${esc(p.login)}')">Wyrzuć</button>
+                    </td>
                   </tr>
                 `).join('')}
               </tbody>
             </table>
+            ${activeMapScenery === room.scenery ? `<canvas id="mapCanvas" class="map-canvas"></canvas>` : ''}
             <div class="chat-log">
               <div class="muted" style="margin-bottom:6px;">Log czatu pokoju (${(room.chatLog || []).length}):</div>
               ${(room.chatLog && room.chatLog.length > 0)
-                ? room.chatLog.map(m => `<div class="chat-line"><span class="chat-time">[${new Date(m.time).toLocaleTimeString('pl-PL')}]</span><strong>${esc(m.login)}:</strong> ${esc(m.text)}</div>`).join('')
+                ? room.chatLog.map(m => `<div class="chat-line"><span class="chat-time">[${new Date(m.time).toLocaleTimeString('pl-PL')}]</span>${m.role === 'dispatcher' ? '<span class="badge-disp" style="margin-right:4px;">Dyżurny</span>' : ''}<strong>${esc(m.login)}:</strong> ${esc(m.text)}</div>`).join('')
                 : '<div class="muted">Brak wiadomości w tym pokoju.</div>'}
             </div>
           </div>
         `).join('');
+
+        if (activeMapScenery) {
+          await refreshActiveMap();
+        }
       } catch (e) {
         if (e.message !== 'Unauthorized') console.error(e);
       }
@@ -564,6 +613,7 @@
             <thead>
               <tr>
                 <th>Login</th>
+                <th>Ranga</th>
                 <th>E-mail</th>
                 <th>Czat</th>
                 <th>Utworzono</th>
@@ -574,6 +624,7 @@
               ${cachedAccounts.map(acc => `
                 <tr>
                   <td><strong>${esc(acc.login)}</strong></td>
+                  <td>${acc.role === 'dispatcher' ? '<span class="badge-disp">Dyżurny</span>' : '<span class="muted">Maszynista</span>'}</td>
                   <td>${esc(acc.email)}</td>
                   <td>${acc.muted ? '<span class="badge-muted">MUTE</span>' : '<span class="badge-ok">Aktywny</span>'}</td>
                   <td class="muted">${new Date(acc.createdAt).toLocaleString('pl-PL')}</td>
@@ -631,6 +682,7 @@
       document.getElementById('editEmail').value = acc.email;
       document.getElementById('editLogin').value = acc.login;
       document.getElementById('editPassword').value = '';
+      document.getElementById('editRole').value = acc.role === 'dispatcher' ? 'dispatcher' : 'driver';
       document.getElementById('editMuted').checked = Boolean(acc.muted);
       document.getElementById('editFormAlert').className = 'alert';
       document.getElementById('editModal').classList.remove('hidden');
@@ -655,9 +707,10 @@
       const email = document.getElementById('editEmail').value.trim();
       const login = document.getElementById('editLogin').value.trim();
       const password = document.getElementById('editPassword').value;
+      const role = document.getElementById('editRole').value;
       const muted = document.getElementById('editMuted').checked;
 
-      const payload = { email, login, muted };
+      const payload = { email, login, role, muted };
       if (password.length > 0) payload.password = password;
 
       const res = await apiFetch(`/api/accounts/${encodeURIComponent(id)}`, {
@@ -673,6 +726,130 @@
       closeEditModal();
       await Promise.all([loadAccounts(), loadStatus()]);
     });
+
+    async function toggleStopPlayer(id, active) {
+      const res = await apiFetch(`/api/players/${encodeURIComponent(id)}/stop`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active }),
+      });
+      if (res.ok) await loadStatus();
+    }
+
+    function toggleRoomMap(scenery) {
+      activeMapScenery = activeMapScenery === scenery ? null : scenery;
+      loadStatus();
+    }
+
+    async function refreshActiveMap() {
+      if (!activeMapScenery) return;
+      const canvas = document.getElementById('mapCanvas');
+      if (!canvas) return;
+      const res = await apiFetch(`/api/rooms/${encodeURIComponent(activeMapScenery)}/map`);
+      if (!res.ok) return;
+      const data = await res.json();
+      let st = roomMaps[activeMapScenery];
+      if (!st) {
+        st = { segments: [], players: [], camX: 0, camZ: 0, zoom: 0.15, initialized: false, dragging: false, lastX: 0, lastY: 0 };
+        roomMaps[activeMapScenery] = st;
+      }
+      if (Array.isArray(data.segments) && data.segments.length > 0) {
+        st.segments = data.segments;
+        if (!st.initialized) {
+          let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+          for (const s of st.segments) {
+            minX = Math.min(minX, s[0], s[2]); maxX = Math.max(maxX, s[0], s[2]);
+            minZ = Math.min(minZ, s[1], s[3]); maxZ = Math.max(maxZ, s[1], s[3]);
+          }
+          st.camX = (minX + maxX) / 2;
+          st.camZ = (minZ + maxZ) / 2;
+          const span = Math.max(maxX - minX, maxZ - minZ, 200);
+          st.zoom = Math.min(canvas.clientWidth, 360) / span * 0.85;
+          st.initialized = true;
+        }
+      }
+      st.players = data.players || [];
+      bindMapEvents(canvas, st);
+      drawRoomMap(canvas, st);
+    }
+
+    function bindMapEvents(canvas, st) {
+      if (canvas.dataset.bound) return;
+      canvas.dataset.bound = '1';
+      canvas.addEventListener('mousedown', (e) => {
+        st.dragging = true; st.lastX = e.clientX; st.lastY = e.clientY;
+      });
+      window.addEventListener('mouseup', () => { st.dragging = false; });
+      window.addEventListener('mousemove', (e) => {
+        if (!st.dragging) return;
+        const dx = e.clientX - st.lastX;
+        const dy = e.clientY - st.lastY;
+        st.lastX = e.clientX; st.lastY = e.clientY;
+        st.camX -= dx / st.zoom;
+        st.camZ -= dy / st.zoom;
+        drawRoomMap(canvas, st);
+      });
+      canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.18 : 0.85;
+        st.zoom = Math.max(0.005, Math.min(10, st.zoom * factor));
+        drawRoomMap(canvas, st);
+      }, { passive: false });
+    }
+
+    function drawRoomMap(canvas, st) {
+      const w = canvas.clientWidth || 800;
+      const h = canvas.clientHeight || 360;
+      if (canvas.width !== w) canvas.width = w;
+      if (canvas.height !== h) canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#050a14';
+      ctx.fillRect(0, 0, w, h);
+
+      const toScreen = (wx, wz) => [
+        w / 2 + (wx - st.camX) * st.zoom,
+        h / 2 + (wz - st.camZ) * st.zoom,
+      ];
+
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (const s of st.segments) {
+        const [x1, y1] = toScreen(s[0], s[1]);
+        const [x2, y2] = toScreen(s[2], s[3]);
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+      }
+      ctx.stroke();
+
+      if (st.segments.length === 0) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '13px sans-serif';
+        ctx.fillText('Oczekiwanie na schemat torów od pierwszego gracza...', 16, 28);
+      }
+
+      for (const p of st.players) {
+        if (Array.isArray(p.vehicles) && p.vehicles.length > 0) {
+          ctx.fillStyle = '#38bdf8';
+          for (const vp of p.vehicles) {
+            const [vx, vy] = toScreen(vp[0], vp[2]);
+            ctx.beginPath();
+            ctx.arc(vx, vy, 4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        if (p.pos) {
+          const [px, py] = toScreen(p.pos[0], p.pos[2]);
+          ctx.fillStyle = p.role === 'dispatcher' ? '#f59e0b' : '#22c55e';
+          ctx.beginPath();
+          ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#f8fafc';
+          ctx.font = 'bold 12px sans-serif';
+          ctx.fillText(`${p.login} (${p.speedKmh} km/h)`, px + 8, py + 4);
+        }
+      }
+    }
 
     async function kickPlayer(id, login) {
       if (!confirm(`Czy na pewno wyrzucić gracza "${login}" z serwera?`)) return;
@@ -730,11 +907,12 @@
       const email = document.getElementById('email').value.trim();
       const login = document.getElementById('login').value.trim();
       const password = document.getElementById('password').value;
+      const role = document.getElementById('role').value;
 
       const res = await apiFetch('/api/accounts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, login, password }),
+        body: JSON.stringify({ email, login, password, role }),
       });
       const data = await res.json();
       if (!res.ok) {

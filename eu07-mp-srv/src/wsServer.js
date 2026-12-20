@@ -5,7 +5,7 @@ import { normalizeSceneryName } from './rooms.js';
 export function createWsServer({ port, accounts, rooms }) {
   const wss = new WebSocketServer({
     port,
-    maxPayload: 256 * 1024,
+    maxPayload: 8 * 1024 * 1024,
   });
 
   const heartbeatInterval = setInterval(() => {
@@ -101,6 +101,8 @@ export function createWsServer({ port, accounts, rooms }) {
           login: verified.login,
           email: verified.email,
           muted: Boolean(verified.muted),
+          role: verified.role === 'dispatcher' ? 'dispatcher' : 'driver',
+          adminStopped: false,
           scenery,
           sceneryKey: scenery,
           ip: remoteIp,
@@ -116,9 +118,13 @@ export function createWsServer({ port, accounts, rooms }) {
         const existingPlayers = rooms.getRoomPlayers(session.sceneryKey, session.id).map((p) => ({
           playerId: p.id,
           login: p.login,
+          role: p.role,
           consist: p.consist,
           state: p.state,
         }));
+
+        const dispatcherCount = rooms.getDispatcherCount(session.sceneryKey);
+        const dState = rooms.getDispatcherState(session.sceneryKey);
 
         ws.send(
           JSON.stringify({
@@ -126,7 +132,12 @@ export function createWsServer({ port, accounts, rooms }) {
             playerId: session.id,
             login: session.login,
             muted: session.muted,
+            role: session.role,
             scenery: session.sceneryKey,
+            dispatcherCount,
+            needTrackMap: !rooms.hasTrackMap(session.sceneryKey),
+            syncedEvents: dispatcherCount > 0 ? dState.events : [],
+            syncedLights: dispatcherCount > 0 ? dState.lights : {},
             players: existingPlayers,
           })
         );
@@ -137,9 +148,15 @@ export function createWsServer({ port, accounts, rooms }) {
             type: 'player_joined',
             playerId: session.id,
             login: session.login,
+            role: session.role,
           },
           session.id
         );
+
+        rooms.broadcast(session.sceneryKey, {
+          type: 'dispatcher_presence',
+          count: dispatcherCount,
+        });
 
         console.log(`[ws] + ${session.login} joined "${session.sceneryKey}" (${remoteIp})`);
         return;
@@ -199,15 +216,85 @@ export function createWsServer({ port, accounts, rooms }) {
         rooms.appendChat(session.sceneryKey, {
           time,
           login: session.login,
+          role: session.role,
           text,
         });
         rooms.broadcast(session.sceneryKey, {
           type: 'chat',
           playerId: session.id,
           login: session.login,
+          role: session.role,
           text,
           time,
         });
+      } else if (msg.type === 'track_map' && Array.isArray(msg.segments)) {
+        rooms.setTrackMap(session.sceneryKey, msg.segments);
+      } else if (msg.type === 'dispatcher_event' && typeof msg.event === 'string') {
+        if (session.role !== 'dispatcher') return;
+        rooms.recordDispatcherEvent(session.sceneryKey, msg.event);
+        rooms.broadcast(
+          session.sceneryKey,
+          {
+            type: 'dispatcher_event',
+            event: msg.event,
+            by: session.login,
+          },
+          session.id
+        );
+      } else if (msg.type === 'dispatcher_light' && typeof msg.model === 'string') {
+        if (session.role !== 'dispatcher') return;
+        const idx = Number(msg.index ?? 0);
+        const level = Number(msg.level ?? 0);
+        rooms.recordDispatcherLight(session.sceneryKey, msg.model, idx, level);
+        rooms.broadcast(
+          session.sceneryKey,
+          {
+            type: 'dispatcher_light',
+            model: msg.model,
+            index: idx,
+            level,
+            by: session.login,
+          },
+          session.id
+        );
+      } else if (msg.type === 'radio_call') {
+        rooms.broadcast(
+          session.sceneryKey,
+          {
+            type: 'radio_call',
+            playerId: session.id,
+            login: session.login,
+            call: Number(msg.call ?? 3),
+            channel: Number(msg.channel ?? 1),
+            pos: Array.isArray(msg.pos) ? msg.pos : null,
+          },
+          session.id
+        );
+      } else if (msg.type === 'radio_stop') {
+        rooms.broadcast(
+          session.sceneryKey,
+          {
+            type: 'radio_stop',
+            playerId: session.id,
+            login: session.login,
+            channel: Number(msg.channel ?? 1),
+            pos: Array.isArray(msg.pos) ? msg.pos : null,
+          },
+          session.id
+        );
+      } else if (msg.type === 'radio_msg' && typeof msg.sound === 'string') {
+        rooms.broadcast(
+          session.sceneryKey,
+          {
+            type: 'radio_msg',
+            playerId: session.id,
+            login: session.login,
+            channel: Number(msg.channel ?? 1),
+            sound: msg.sound,
+            pos: Array.isArray(msg.pos) ? msg.pos : null,
+          },
+          session.id
+        );
       }
     });
 
@@ -225,6 +312,10 @@ export function createWsServer({ port, accounts, rooms }) {
             },
             removed.id
           );
+          rooms.broadcast(removed.sceneryKey, {
+            type: 'dispatcher_presence',
+            count: rooms.getDispatcherCount(removed.sceneryKey),
+          });
           console.log(`[ws] - ${removed.login} left "${removed.sceneryKey}"`);
         }
         session = null;

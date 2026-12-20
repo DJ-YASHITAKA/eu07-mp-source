@@ -12,6 +12,9 @@
 #include "simulation/simulation.h"
 #include "utilities/Globals.h"
 #include "utilities/Logs.h"
+#include "application/uitranscripts.h"
+#include "input/command.h"
+#include "vehicle/Driver.h"
 #include "vehicle/DynObj.h"
 #include "vehicle/Train.h"
 #include "world/Track.h"
@@ -177,6 +180,41 @@ void attach_vehicle_to_track(TDynamicObject *v, glm::dvec3 const &pos)
 	{
 		return;
 	}
+	if (simulation::Region != nullptr && simulation::Region->point_inside(pos))
+	{
+		auto const &cell = simulation::Region->section(pos).cell(pos);
+		if (v->MyTrack != nullptr && std::ranges::find(cell.m_paths, v->MyTrack) != cell.m_paths.end())
+		{
+			return;
+		}
+		TTrack *best = nullptr;
+		double best_d2 = std::numeric_limits<double>::max();
+		for (TTrack *t : cell.m_paths)
+		{
+			if (!t || (t->iCategoryFlag & 0x100) != 0)
+			{
+				continue;
+			}
+			glm::dvec3 const diff = t->location() - pos;
+			double const d2 = glm::dot(diff, diff);
+			if (d2 < best_d2)
+			{
+				best_d2 = d2;
+				best = t;
+			}
+		}
+		if (best != nullptr && best != v->MyTrack)
+		{
+			if (v->MyTrack != nullptr && v->MyTrack->CheckDynamicObject(v))
+			{
+				v->MyTrack->RemoveDynamicObject(v);
+			}
+			v->MyTrack = nullptr;
+			best->AddDynamicObject(v);
+			return;
+		}
+	}
+
 	if (v->MyTrack != nullptr)
 	{
 		glm::dvec3 const diff = v->MyTrack->location() - pos;
@@ -222,6 +260,13 @@ void mp_client::start()
 	m_authenticated = false;
 	m_rejected = false;
 	m_muted = false;
+	m_admin_stopped = false;
+	m_is_passenger = false;
+	m_passenger_vehicle = nullptr;
+	m_need_track_map = false;
+	m_track_map_sent = false;
+	m_dispatcher_count = 0;
+	m_role = "driver";
 	m_chat_messages.clear();
 	m_reconnect_timer = 0.0;
 	m_send_timer = 0.0;
@@ -244,6 +289,9 @@ void mp_client::stop()
 	m_ws.disconnect();
 	m_running = false;
 	m_authenticated = false;
+	m_admin_stopped = false;
+	m_is_passenger = false;
+	m_passenger_vehicle = nullptr;
 	m_status_text = "Rozlaczono";
 	m_last_consist_ptrs.clear();
 }
@@ -274,6 +322,15 @@ void mp_client::update(double dt)
 
 	if (m_authenticated && m_ws.is_connected() && simulation::is_ready)
 	{
+		send_track_map_if_needed();
+
+		if (m_admin_stopped && simulation::Train != nullptr && simulation::Train->Occupied() != nullptr)
+		{
+			simulation::Train->Occupied()->BrakeLevelSet(5.0);
+			while (simulation::Train->Occupied()->DirActive < 0 && simulation::Train->Occupied()->DirectionForward()) {}
+			while (simulation::Train->Occupied()->DirActive > 0 && simulation::Train->Occupied()->DirectionBackward()) {}
+		}
+
 		m_send_timer += dt;
 		if (m_send_timer >= SEND_INTERVAL)
 		{
@@ -354,9 +411,44 @@ void mp_client::handle_json_message(std::string const &text)
 	{
 		m_authenticated = true;
 		m_muted = msg.value("muted", false);
+		m_role = msg.value("role", std::string{"driver"});
+		m_dispatcher_count = msg.value("dispatcherCount", 0);
+		m_need_track_map = msg.value("needTrackMap", false);
+		m_track_map_sent = false;
 		m_chat_messages.clear();
 		m_player_id = msg.value("playerId", std::string{});
 		m_status_text = std::format("Polaczono ({})", msg.value("scenery", Global.SceneryFile));
+
+		if (msg.contains("syncedEvents") && msg["syncedEvents"].is_array())
+		{
+			command_relay relay;
+			for (auto const &ev : msg["syncedEvents"])
+			{
+				if (ev.is_string())
+				{
+					std::string const ev_name = ev.get<std::string>();
+					relay.post(user_command::queueevent, 0.0, 0.0, GLFW_PRESS, 0, glm::vec3(0.0f), &ev_name);
+				}
+			}
+		}
+		if (msg.contains("syncedLights") && msg["syncedLights"].is_object())
+		{
+			command_relay relay;
+			for (auto const &[model_name, indices] : msg["syncedLights"].items())
+			{
+				if (!indices.is_object()) continue;
+				for (auto const &[idx_str, lvl] : indices.items())
+				{
+					try
+					{
+						int const idx = std::stoi(idx_str);
+						float const level = lvl.get<float>();
+						relay.post(user_command::setlight, static_cast<double>(idx), level, GLFW_PRESS, 0, glm::vec3(0.0f), &model_name);
+					}
+					catch (...) {}
+				}
+			}
+		}
 		WriteLog(std::format("Multiplayer: authenticated as \"{}\" in scenery \"{}\"",
 		    msg.value("login", Global.multiplayer.login), msg.value("scenery", Global.SceneryFile)));
 
@@ -485,6 +577,7 @@ void mp_client::handle_json_message(std::string const &text)
 	{
 		chat_message cm;
 		cm.login = msg.value("login", std::string{"?"});
+		cm.role = msg.value("role", std::string{"driver"});
 		cm.text = msg.value("text", std::string{});
 		std::string iso = msg.value("time", std::string{});
 		if (iso.size() >= 19 && iso[10] == 'T')
@@ -530,6 +623,100 @@ void mp_client::handle_json_message(std::string const &text)
 		}
 		m_chat_scroll = true;
 	}
+	else if (type == "role_status")
+	{
+		m_role = msg.value("role", std::string{"driver"});
+		chat_message cm;
+		cm.login = "SYSTEM";
+		cm.text = (m_role == "dispatcher")
+		    ? "Nadano Ci range: Dyzurny ruchu."
+		    : "Zmieniono Twoja range na: Maszynista.";
+		cm.is_system = true;
+		m_chat_messages.push_back(std::move(cm));
+		m_chat_scroll = true;
+	}
+	else if (type == "dispatcher_presence")
+	{
+		m_dispatcher_count = msg.value("count", 0);
+	}
+	else if (type == "admin_stop")
+	{
+		m_admin_stopped = msg.value("active", false);
+		ui::Transcripts.AddLine(
+		    m_admin_stopped ? "!! ZATRZYMANO PRZEZ ADMINISTRATORA !!" : "Blokada zatrzymania zdjeta przez administratora.",
+		    0.0, 10.0, false);
+	}
+	else if (type == "dispatcher_event")
+	{
+		std::string const ev_name = msg.value("event", std::string{});
+		if (!ev_name.empty())
+		{
+			command_relay relay;
+			relay.post(user_command::queueevent, 0.0, 0.0, GLFW_PRESS, 0, glm::vec3(0.0f), &ev_name);
+		}
+	}
+	else if (type == "dispatcher_light")
+	{
+		std::string const model_name = msg.value("model", std::string{});
+		int const idx = msg.value("index", 0);
+		float const level = msg.value("level", 0.0f);
+		if (!model_name.empty())
+		{
+			command_relay relay;
+			relay.post(user_command::setlight, static_cast<double>(idx), level, GLFW_PRESS, 0, glm::vec3(0.0f), &model_name);
+		}
+	}
+	else if (type == "radio_call")
+	{
+		if (simulation::Train != nullptr && simulation::Train->Occupied() != nullptr && simulation::Train->Occupied()->RadioPowered())
+		{
+			int const ch = msg.value("channel", 1);
+			glm::dvec3 const pos = msg.contains("pos") ? parse_dvec3(msg["pos"], glm::dvec3(0.0)) : glm::dvec3(0.0);
+			double const dist = glm::distance(simulation::Train->Dynamic()->GetPosition(), pos);
+			if (simulation::Train->RadioChannel() == ch && dist <= 10000.0)
+			{
+				int const call_num = msg.value("call", 3);
+				std::string const sender = msg.value("login", std::string{"?"});
+				ui::Transcripts.AddLine(std::format("[Radio K{}] Zew{} od {}", ch, call_num, sender), 0.0, 6.0, false);
+				if (simulation::Train->m_radiostop)
+				{
+					simulation::Train->m_radiostop->play(sound_flags::exclusive);
+				}
+			}
+		}
+	}
+	else if (type == "radio_stop")
+	{
+		if (simulation::Train != nullptr && simulation::Train->Occupied() != nullptr && simulation::Train->Occupied()->RadioPowered())
+		{
+			int const ch = msg.value("channel", 1);
+			glm::dvec3 const pos = msg.contains("pos") ? parse_dvec3(msg["pos"], glm::dvec3(0.0)) : glm::dvec3(0.0);
+			double const dist = glm::distance(simulation::Train->Dynamic()->GetPosition(), pos);
+			if (simulation::Train->RadioChannel() == ch && dist <= 10000.0)
+			{
+				simulation::Train->Dynamic()->RadioStop();
+			}
+		}
+	}
+	else if (type == "radio_msg")
+	{
+		if (simulation::Train != nullptr && simulation::Train->Occupied() != nullptr && simulation::Train->Occupied()->RadioPowered())
+		{
+			int const ch = msg.value("channel", 1);
+			glm::dvec3 const pos = msg.contains("pos") ? parse_dvec3(msg["pos"], glm::dvec3(0.0)) : glm::dvec3(0.0);
+			double const dist = glm::distance(simulation::Train->Dynamic()->GetPosition(), pos);
+			if (simulation::Train->RadioChannel() == ch && dist <= 10000.0)
+			{
+				std::string const snd = msg.value("sound", std::string{});
+				if (!snd.empty())
+				{
+					sound_source src(sound_placement::internal, 100.0f);
+					src.deserialize(snd, sound_type::single);
+					simulation::Train->radio_message(&src, ch);
+				}
+			}
+		}
+	}
 }
 
 void mp_client::send_auth()
@@ -544,6 +731,10 @@ void mp_client::send_auth()
 
 std::vector<TDynamicObject *> mp_client::collect_local_consist() const
 {
+	if (m_is_passenger)
+	{
+		return {};
+	}
 	TDynamicObject *lead = simulation::Train ? simulation::Train->Dynamic() : nullptr;
 	if (!lead && !Global.local_start_vehicle.empty() && Global.local_start_vehicle != "ghostview")
 	{
@@ -793,7 +984,17 @@ void mp_client::despawn_remote_consist(remote_player &rp)
 		{
 			continue;
 		}
+		if (m_passenger_vehicle == v)
+		{
+			m_passenger_vehicle = nullptr;
+			m_is_passenger = false;
+		}
 		v->stop_remote_sounds();
+		if (v->MyTrack != nullptr && v->MyTrack->CheckDynamicObject(v))
+		{
+			v->MyTrack->RemoveDynamicObject(v);
+			v->MyTrack = nullptr;
+		}
 		v->bEnabled = false;
 		TDynamicObject::bDynamicRemove = true;
 	}
@@ -957,6 +1158,120 @@ bool mp_client::consume_chat_scroll() noexcept
 	bool const v = m_chat_scroll;
 	m_chat_scroll = false;
 	return v;
+}
+
+void mp_client::set_passenger_mode(bool passenger, TDynamicObject *target)
+{
+	m_is_passenger = passenger;
+	m_passenger_vehicle = passenger ? target : nullptr;
+}
+
+bool mp_client::is_vehicle_driven_by_remote(TDynamicObject const *v) const
+{
+	if (!v)
+	{
+		return false;
+	}
+	if (v->is_remote_mp)
+	{
+		return true;
+	}
+	for (auto const &[id, rp] : m_remote_players)
+	{
+		for (auto const &desc : rp.consist)
+		{
+			if (!desc.name.empty() && desc.name == v->name())
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+void mp_client::send_dispatcher_event(std::string const &event_name)
+{
+	if (!m_authenticated || !m_ws.is_connected() || !is_dispatcher() || event_name.empty())
+	{
+		return;
+	}
+	nlohmann::json msg{{"type", "dispatcher_event"}, {"event", event_name}};
+	m_ws.send_text(msg.dump());
+}
+
+void mp_client::send_dispatcher_light(std::string const &model_name, int index, float level)
+{
+	if (!m_authenticated || !m_ws.is_connected() || !is_dispatcher() || model_name.empty())
+	{
+		return;
+	}
+	nlohmann::json msg{{"type", "dispatcher_light"}, {"model", model_name}, {"index", index}, {"level", level}};
+	m_ws.send_text(msg.dump());
+}
+
+void mp_client::send_radio_call(int call_num, int channel, glm::dvec3 const &pos)
+{
+	if (!m_authenticated || !m_ws.is_connected())
+	{
+		return;
+	}
+	nlohmann::json msg{{"type", "radio_call"}, {"call", call_num}, {"channel", channel}, {"pos", {pos.x, pos.y, pos.z}}};
+	m_ws.send_text(msg.dump());
+}
+
+void mp_client::send_radio_stop(int channel, glm::dvec3 const &pos)
+{
+	if (!m_authenticated || !m_ws.is_connected())
+	{
+		return;
+	}
+	nlohmann::json msg{{"type", "radio_stop"}, {"channel", channel}, {"pos", {pos.x, pos.y, pos.z}}};
+	m_ws.send_text(msg.dump());
+}
+
+void mp_client::send_radio_msg(std::string const &sound_name, int channel, glm::dvec3 const &pos)
+{
+	if (!m_authenticated || !m_ws.is_connected() || sound_name.empty())
+	{
+		return;
+	}
+	nlohmann::json msg{{"type", "radio_msg"}, {"sound", sound_name}, {"channel", channel}, {"pos", {pos.x, pos.y, pos.z}}};
+	m_ws.send_text(msg.dump());
+}
+
+void mp_client::send_track_map_if_needed()
+{
+	if (!m_need_track_map || m_track_map_sent || !m_authenticated || !m_ws.is_connected())
+	{
+		return;
+	}
+	m_track_map_sent = true;
+	nlohmann::json segments = nlohmann::json::array();
+	for (TTrack const *t : simulation::Paths.sequence())
+	{
+		if (!t || (t->iCategoryFlag & 0x100) != 0)
+		{
+			continue;
+		}
+		auto const seg = t->CurrentSegment();
+		if (!seg)
+		{
+			continue;
+		}
+		glm::dvec3 const p0 = seg->FastGetPoint_0();
+		glm::dvec3 const p1 = seg->FastGetPoint_1();
+		segments.push_back({
+		    std::round(p0.x * 10.0) / 10.0,
+		    std::round(p0.z * 10.0) / 10.0,
+		    std::round(p1.x * 10.0) / 10.0,
+		    std::round(p1.z * 10.0) / 10.0});
+		if (segments.size() >= 45000)
+		{
+			break;
+		}
+	}
+	nlohmann::json msg{{"type", "track_map"}, {"segments", std::move(segments)}};
+	m_ws.send_text(msg.dump());
 }
 
 } // namespace network
