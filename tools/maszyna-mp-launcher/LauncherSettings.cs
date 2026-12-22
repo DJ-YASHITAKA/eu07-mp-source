@@ -21,7 +21,7 @@ public sealed class LauncherSettings
     public string NodePath { get; set; } = "";
     public bool VerifyBeforeLaunch { get; set; } = true;
     public bool MinimizeAfterLaunch { get; set; } = true;
-    public string Language { get; set; } = "zh";
+    public string Language { get; set; } = "en";
 }
 
 internal static class LauncherUtil
@@ -202,7 +202,7 @@ internal static class LauncherUtil
                 {
                     if (string.IsNullOrEmpty(s.Host)) s.Host = "127.0.0.1";
                     if (s.Port < 1 || s.Port > 65535) s.Port = 42400;
-                    if (s.Language != "en" && s.Language != "pl") s.Language = "zh";
+                    if (s.Language != "zh" && s.Language != "pl") s.Language = "en";
                     if (s.Login == null) s.Login = "";
                     if (s.Scenery == null) s.Scenery = "";
                     if (s.PasswordEnc == null) s.PasswordEnc = "";

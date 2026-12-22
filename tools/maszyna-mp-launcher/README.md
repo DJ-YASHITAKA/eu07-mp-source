@@ -8,7 +8,7 @@ It is a separate tool and does not change the game. It only:
 - starts the game with the command line options the multiplayer build already accepts:
   `--host`, `--port`, `--login`, `--pass` (optionally `-s <scenery>`).
 
-The UI can be switched between **中文 / English / Polski** from the menu in the top-right corner.
+The UI starts in English. It can be switched between **中文 / English / Polski** from the menu in the top-right corner.
 
 ## Requirements
 

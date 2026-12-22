@@ -69,7 +69,7 @@ public sealed class MainWindow : Window
 
     private static string NormalizeLanguage(string s)
     {
-        return (s == "en" || s == "pl") ? s : "zh";
+        return (s == "zh" || s == "pl") ? s : "en";
     }
 
     private static string LangCode(int index)
@@ -150,18 +150,19 @@ public sealed class MainWindow : Window
     {
         Width = 720;
         Height = 650;
-        MinWidth = 620;
-        MinHeight = 540;
+        MinWidth = 720;
+        MinHeight = 600;
+        MaxWidth = 1100;
+        MaxHeight = 1000;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = new SolidColorBrush(Color.Parse("#f7f7f5"));
 
-        var root = new StackPanel { Margin = new Thickness(12, 8, 12, 8) };
+        var root = new StackPanel();
 
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         var heading = new StackPanel { Spacing = 2 };
         _lblTitle = MakeText("MaSzyna 多人联机客户端", 19, FontWeight.SemiBold, Ink);
         heading.Children.Add(_lblTitle);
-        heading.Children.Add(MakeText("填好账号，点一下启动就行 —— 不用命令行，不用改 ini", 12, null, Muted));
         header.Children.Add(heading);
 
         var langRow = new StackPanel
@@ -249,7 +250,7 @@ public sealed class MainWindow : Window
 
         _txtLog = new TextBox
         {
-            Height = 110,
+            MinHeight = 100,
             IsReadOnly = true,
             AcceptsReturn = true,
             TextWrapping = TextWrapping.NoWrap,
@@ -259,9 +260,16 @@ public sealed class MainWindow : Window
         };
         ScrollViewer.SetVerticalScrollBarVisibility(_txtLog, ScrollBarVisibility.Auto);
         ScrollViewer.SetHorizontalScrollBarVisibility(_txtLog, ScrollBarVisibility.Auto);
-        root.Children.Add(_txtLog);
 
-        Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var outer = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,*"),
+            Margin = new Thickness(12, 8, 12, 8)
+        };
+        outer.Children.Add(root);
+        Grid.SetRow(_txtLog, 1);
+        outer.Children.Add(_txtLog);
+        Content = outer;
     }
 
     // ---------- settings ----------
@@ -348,6 +356,11 @@ public sealed class MainWindow : Window
     {
         if (_txtLog == null) return;
         _txtLog.Text = (_txtLog.Text ?? "") + "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + line + Environment.NewLine;
+        string text = _txtLog.Text ?? "";
+        _txtLog.CaretIndex = text.Length;
+        int lastLine = 0;
+        foreach (char c in text) if (c == '\n') lastLine++;
+        _txtLog.ScrollToLine(lastLine);
     }
 
     private void SetStatus(string text, bool error)
